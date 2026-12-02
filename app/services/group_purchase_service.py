@@ -78,23 +78,30 @@ def _shared_cost_specs(labels, amounts):
     return costs
 
 
-def _split_selection_evenly(debts, selection_total):
-    """Divide a fixed selection total equally (to the cent) between participants."""
-    cents = int(round(selection_total * 100))
-    count = len(debts)
+def allocate_percentage_purchase(debts, selection_total, shared_cost_total):
+    """Split the order total evenly and retain a component and shared-cost breakdown."""
+    if not debts:
+        return debts
+    selection_cents = round(Decimal(str(selection_total)) * 100)
+    total_cents = selection_cents + round(Decimal(str(shared_cost_total)) * 100)
+    selection_base, selection_remainder = divmod(selection_cents, len(debts))
+    total_base, total_remainder = divmod(total_cents, len(debts))
     for index, debt in enumerate(debts):
-        debt["selection_amount"] = (cents // count + (1 if index < cents % count else 0)) / 100
+        selection_share = selection_base + (index < selection_remainder)
+        total_share = total_base + (index < total_remainder)
+        debt["selection_amount"] = selection_share / 100
+        debt["shared_cost_share"] = (total_share - selection_share) / 100
+        debt["amount_owed"] = total_share / 100
+    return debts
 
 
 def _allocate_shared_costs(debts, shared_cost_total, contribution_type='fixed', selection_total=None):
-    """Add proportional shared-cost and total fields to participant debts.
-
-    With ``contribution_type='percentage'`` the purchase has a fixed total
-    (``selection_total``) split equally between participants instead of each
-    participant paying for their own quantities.
-    """
-    if contribution_type == 'percentage' and debts and selection_total is not None:
-        _split_selection_evenly(debts, float(selection_total))
+    """Add shared-cost and total fields to participant debts."""
+    if contribution_type == 'percentage' and selection_total is not None:
+        allocate_percentage_purchase(debts, selection_total, shared_cost_total)
+        for debt in debts:
+            debt["selection_percentage"] = 100 / len(debts)
+        return debts
     selection_total = sum(debt["selection_amount"] for debt in debts)
     allocated = 0.0
     for index, debt in enumerate(debts):
@@ -219,8 +226,10 @@ def build_purchase_page(connection, member_id):
             component['orders'] = [dict(row) for row in repo.orders(component['id'])]
             component['user_quantity'] = next((o['quantity'] for o in component['orders'] if o['member_id'] == member_id), 0)
         purchase['shared_costs'] = [dict(row) for row in repo.shared_costs(purchase['id'])]
-        purchase['shared_cost_total'] = sum(c['amount'] for c in purchase['shared_costs'])
-        purchase['order_total'] = purchase_amount(repo.selected_prices(purchase['id']), [(c['label'], c['amount']) for c in purchase['shared_costs']])
+        shared_cost_total = purchase_amount([], [(c['label'], c['amount']) for c in purchase['shared_costs']])
+        selection_total = purchase_amount(repo.selected_prices(purchase['id']), [])
+        purchase['shared_cost_total'] = float(shared_cost_total)
+        purchase['order_total'] = selection_total + shared_cost_total
         purchase['debts'] = [dict(row) for row in repo.debts(purchase['id'])]
         purchase['joined_members'] = len(purchase['debts'])
         purchase['delivered_members'] = sum(bool(row['delivered_at']) for row in purchase['debts'])
@@ -239,7 +248,7 @@ def build_purchase_page(connection, member_id):
             elif purchase['join_member_limit'] and purchase['joined_members'] >= purchase['join_member_limit']:
                 purchase['state_help'] = 'Joining closed because the member limit was reached.'
         _allocate_shared_costs(purchase['debts'], purchase['shared_cost_total'],
-                               purchase['contribution_type'], purchase['order_total'] - Decimal(str(purchase['shared_cost_total'])))
+                               purchase['contribution_type'], selection_total)
     return purchases
 
 

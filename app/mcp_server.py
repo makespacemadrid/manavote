@@ -30,6 +30,7 @@ from app.services.copy_service import copy_item, CopyNotFound, CopyConflict
 from app.services.platform_notification_service import normalize_voting_deadline
 from app.services import telegram_messaging_service
 from app.services.creation_validation_service import normalize_poll_options
+from app.services.group_purchase_service import allocate_percentage_purchase, purchase_amount
 from app.services.telegram_link_diagnostics import LINKED_CONDITION_SQL, link_state_case_sql
 from app.services.user_statistics import user_statistics_query, user_statistics_rows, user_statistics_total_query
 from app.services.voting_settings_service import VALID_VOTE_MODES
@@ -754,7 +755,7 @@ def execute_tool_command(tool_name: str, arguments: dict[str, Any], *, req_id: A
             query_params.append(username)
         query = """
             SELECT gp.id,gp.title,gp.description,gp.status,gp.created_at,gp.deadline,gp.url,
-                   gp.payment_method,gp.created_by,m.username
+                   gp.payment_method,gp.contribution_type,gp.created_by,m.username
             FROM group_purchases gp JOIN members m ON m.id = gp.created_by
         """
         if conditions:
@@ -766,7 +767,8 @@ def execute_tool_command(tool_name: str, arguments: dict[str, Any], *, req_id: A
             purchase = dict(row)
             purchase_id = int(purchase["id"])
             components = _db_rows(
-                """SELECT c.id,c.name,c.unit_price,COALESCE(SUM(q.quantity),0) AS total_quantity
+                """SELECT c.id,c.name,c.unit_price,COALESCE(SUM(q.quantity),0) AS total_quantity,
+                          COALESCE(MAX(q.quantity),0) AS max_quantity
                    FROM group_purchase_components c
                    LEFT JOIN group_purchase_quantities q ON q.component_id = c.id
                    WHERE c.group_purchase_id = ? GROUP BY c.id ORDER BY c.position,c.id""",
@@ -792,26 +794,24 @@ def execute_tool_command(tool_name: str, arguments: dict[str, Any], *, req_id: A
             )
             shared_total = sum(float(cost["amount"]) for cost in shared_costs)
             selection_total = sum(float(person["selection_amount"] or 0) for person in participants)
-            if purchase.get("contribution_type") == "percentage" and participants:
-                selection_total = sum(
-                    float(c["unit_price"]) * max(
-                        [float(r["quantity"]) for r in _db_rows(
-                            "SELECT quantity FROM group_purchase_quantities WHERE component_id = ? AND quantity > 0",
-                            (c["id"],))] or [0])
-                    for c in components)
-                cents = int(round(selection_total * 100))
+            if purchase.pop("contribution_type", "fixed") == "percentage":
+                prices = [dict(component, quantity=component["max_quantity"]) for component in components]
+                selection_total = float(purchase_amount(prices, []))
+                shared_total = float(purchase_amount([], [(cost["label"], cost["amount"]) for cost in shared_costs]))
+                allocate_percentage_purchase(participants, selection_total, shared_total)
+            else:
+                allocated = 0.0
                 for index, person in enumerate(participants):
-                    person["selection_amount"] = (cents // len(participants) + (1 if index < cents % len(participants) else 0)) / 100
-            allocated = 0.0
-            for index, person in enumerate(participants):
-                selection = float(person["selection_amount"] or 0)
-                if selection_total and index == len(participants) - 1:
-                    share = round(shared_total - allocated, 2)
-                else:
-                    share = round(shared_total * selection / selection_total, 2) if selection_total else 0
-                    allocated += share
-                person["shared_cost_share"] = share
-                person["amount_owed"] = round(selection + share, 2)
+                    selection = float(person["selection_amount"] or 0)
+                    if selection_total and index == len(participants) - 1:
+                        share = round(shared_total - allocated, 2)
+                    else:
+                        share = round(shared_total * selection / selection_total, 2) if selection_total else 0
+                        allocated += share
+                    person["shared_cost_share"] = share
+                    person["amount_owed"] = round(selection + share, 2)
+            for component in components:
+                component.pop("max_quantity", None)
             purchase["components"] = components
             purchase["shared_costs"] = shared_costs
             purchase["shared_cost_total"] = round(shared_total, 2)

@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import os
 from io import BytesIO
@@ -689,3 +690,48 @@ def test_percentage_purchase_splits_fixed_total_between_participants(group_purch
     assert purchase["order_total"] == 150
     assert [d["amount_owed"] for d in purchase["debts"]] == [50.0, 50.0, 50.0]
     assert sum(d["amount_owed"] for d in purchase["debts"]) == 150
+
+
+@pytest.mark.parametrize(("unit_price", "shared_cost", "expected"), [
+    (0, 1649, [824.50, 824.50]),
+    (0.01, 0.01, [0.01, 0.01]),
+    (0, 1649.01, [824.51, 824.50]),
+])
+def test_percentage_purchase_splits_full_total_in_web_and_mcp(
+    group_purchase_client, monkeypatch, unit_price, shared_cost, expected,
+):
+    from app import mcp_server
+    from app.services.group_purchase_service import build_purchase_page
+
+    _, db_path = group_purchase_client
+    with sqlite3.connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
+        member_id = conn.execute(
+            "INSERT INTO members (username, password_hash) VALUES ('Julian', 'x')"
+        ).lastrowid
+        purchase_id = conn.execute(
+            "INSERT INTO group_purchases (title, created_by, contribution_type) VALUES ('Makera', 1, 'percentage')"
+        ).lastrowid
+        component_id = conn.execute(
+            "INSERT INTO group_purchase_components (group_purchase_id, name, unit_price) VALUES (?, 'Makera', ?)",
+            (purchase_id, unit_price),
+        ).lastrowid
+        conn.executemany(
+            "INSERT INTO group_purchase_quantities (component_id, member_id, quantity) VALUES (?, ?, 1)",
+            [(component_id, 1), (component_id, member_id)],
+        )
+        conn.execute(
+            "INSERT INTO group_purchase_shared_costs (group_purchase_id, label, amount) VALUES (?, 'Shared', ?)",
+            (purchase_id, shared_cost),
+        )
+        conn.commit()
+        web_purchase = build_purchase_page(conn, member_id)[0]
+
+    monkeypatch.setattr(mcp_server, "DB_PATH", db_path)
+    response = mcp_server.execute_tool_command("list_group_purchases", {})
+    mcp_purchase = json.loads(response["result"]["content"][0]["text"])["group_purchases"][0]
+
+    assert float(web_purchase["order_total"]) == mcp_purchase["total_cost"] == round(sum(expected), 2)
+    for participants in (web_purchase["debts"], mcp_purchase["participants"]):
+        assert [person["amount_owed"] for person in participants] == expected
+        assert round(sum(person["shared_cost_share"] for person in participants), 2) == shared_cost
