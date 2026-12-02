@@ -97,8 +97,10 @@ class GroupPurchaseRepository:
         self.conn.execute('UPDATE group_purchases SET cap_at_125 = ? WHERE id = ?', (int(enabled), purchase_id))
 
     def selected_prices(self, purchase_id):
-        return self.conn.execute('''SELECT c.id, c.unit_price, COALESCE(SUM(q.quantity), 0) AS quantity
-            FROM group_purchase_components c LEFT JOIN group_purchase_quantities q ON q.component_id=c.id
+        return self.conn.execute('''SELECT c.id, c.unit_price,
+            COALESCE(CASE WHEN gp.contribution_type = 'percentage' THEN MAX(q.quantity) ELSE SUM(q.quantity) END, 0) AS quantity
+            FROM group_purchase_components c JOIN group_purchases gp ON gp.id = c.group_purchase_id
+            LEFT JOIN group_purchase_quantities q ON q.component_id=c.id
             WHERE c.group_purchase_id=? GROUP BY c.id''', (purchase_id,)).fetchall()
 
     def close_at_join_limit(self, purchase_id):

@@ -792,6 +792,16 @@ def execute_tool_command(tool_name: str, arguments: dict[str, Any], *, req_id: A
             )
             shared_total = sum(float(cost["amount"]) for cost in shared_costs)
             selection_total = sum(float(person["selection_amount"] or 0) for person in participants)
+            if purchase.get("contribution_type") == "percentage" and participants:
+                selection_total = sum(
+                    float(c["unit_price"]) * max(
+                        [float(r["quantity"]) for r in _db_rows(
+                            "SELECT quantity FROM group_purchase_quantities WHERE component_id = ? AND quantity > 0",
+                            (c["id"],))] or [0])
+                    for c in components)
+                cents = int(round(selection_total * 100))
+                for index, person in enumerate(participants):
+                    person["selection_amount"] = (cents // len(participants) + (1 if index < cents % len(participants) else 0)) / 100
             allocated = 0.0
             for index, person in enumerate(participants):
                 selection = float(person["selection_amount"] or 0)

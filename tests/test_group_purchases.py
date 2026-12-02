@@ -670,3 +670,22 @@ def test_purchase_summary_does_not_show_another_members_debt(group_purchase_clie
     assert '€6.00' in summary and '<dt>Your share</dt><dd>€0.00</dd>' in summary
     assert 'No selection yet' in summary
     assert 'Order management' not in html
+
+
+def test_percentage_purchase_splits_fixed_total_between_participants(group_purchase_client):
+    from app.db.connection import get_db
+    from app.services.group_purchase_service import build_purchase_page
+    _, db_path = group_purchase_client
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    for name in ("u2", "u3"):
+        conn.execute("INSERT INTO members (username, password_hash) VALUES (?, 'x')", (name,))
+    pid = conn.execute("INSERT INTO group_purchases (title, created_by, contribution_type) VALUES ('P', 1, 'percentage')").lastrowid
+    cid = conn.execute("INSERT INTO group_purchase_components (group_purchase_id, name, unit_price, position) VALUES (?, 'Item', 150, 0)", (pid,)).lastrowid
+    for member_id in (1, 2, 3):
+        conn.execute("INSERT INTO group_purchase_quantities (component_id, member_id, quantity) VALUES (?, ?, 1)", (cid, member_id))
+    conn.commit()
+    purchase = build_purchase_page(conn, 1)[0]
+    assert purchase["order_total"] == 150
+    assert [d["amount_owed"] for d in purchase["debts"]] == [50.0, 50.0, 50.0]
+    assert sum(d["amount_owed"] for d in purchase["debts"]) == 150

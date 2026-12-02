@@ -255,6 +255,10 @@ def run_migrations(cursor):
     add_column_if_missing(cursor, "group_purchases", "payment_method TEXT")
     add_column_if_missing(cursor, "group_purchases", "join_member_limit INTEGER")
     add_column_if_missing(cursor, "group_purchases", "cap_at_125 INTEGER NOT NULL DEFAULT 0")
+    add_column_if_missing(cursor, "group_purchases", "is_donation INTEGER NOT NULL DEFAULT 0")
+    add_column_if_missing(cursor, "group_purchases", "contribution_type TEXT NOT NULL DEFAULT 'fixed'")
+    add_column_if_missing(cursor, "group_purchases", "fixed_contribution REAL NOT NULL DEFAULT 0")
+    add_column_if_missing(cursor, "group_purchases", "participant_limit INTEGER")
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS group_purchase_components (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

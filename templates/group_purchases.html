@@ -104,6 +104,7 @@
             {% if purchase.url %}<a href="{{ purchase.url }}" target="_blank" rel="noopener noreferrer">🔗 {{ 'Product link'|lang }}</a>{% endif %}
         </p>
     {% endif %}
+    {% set own_debt = purchase.debts|selectattr('member_id', 'equalto', session.member_id)|first %}
     <dl class="purchase-summary">
         <div><dt>{{ 'Order total'|lang }}</dt><dd>€{{ purchase.order_total|currency }}</dd>{% if purchase.cap_at_125 %}<small>{{ '€125 cap enabled'|lang }}</small>{% endif %}</div>
         <div><dt>{{ 'Your share'|lang }}</dt><dd>€{{ (own_debt.amount_owed if own_debt else 0)|currency }}</dd><small>{% if own_debt %}{{ ('Received' if own_debt.received_at else 'Pending')|lang }}{% else %}{{ 'No selection yet'|lang }}{% endif %}</small></div>

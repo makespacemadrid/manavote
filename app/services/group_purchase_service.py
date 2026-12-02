@@ -78,8 +78,23 @@ def _shared_cost_specs(labels, amounts):
     return costs
 
 
-def _allocate_shared_costs(debts, shared_cost_total):
-    """Add proportional shared-cost and total fields to participant debts."""
+def _split_selection_evenly(debts, selection_total):
+    """Divide a fixed selection total equally (to the cent) between participants."""
+    cents = int(round(selection_total * 100))
+    count = len(debts)
+    for index, debt in enumerate(debts):
+        debt["selection_amount"] = (cents // count + (1 if index < cents % count else 0)) / 100
+
+
+def _allocate_shared_costs(debts, shared_cost_total, contribution_type='fixed', selection_total=None):
+    """Add proportional shared-cost and total fields to participant debts.
+
+    With ``contribution_type='percentage'`` the purchase has a fixed total
+    (``selection_total``) split equally between participants instead of each
+    participant paying for their own quantities.
+    """
+    if contribution_type == 'percentage' and debts and selection_total is not None:
+        _split_selection_evenly(debts, float(selection_total))
     selection_total = sum(debt["selection_amount"] for debt in debts)
     allocated = 0.0
     for index, debt in enumerate(debts):
@@ -223,7 +238,8 @@ def build_purchase_page(connection, member_id):
                 purchase['state_help'] = 'Joining closed because the €125 limit was reached.'
             elif purchase['join_member_limit'] and purchase['joined_members'] >= purchase['join_member_limit']:
                 purchase['state_help'] = 'Joining closed because the member limit was reached.'
-        _allocate_shared_costs(purchase['debts'], purchase['shared_cost_total'])
+        _allocate_shared_costs(purchase['debts'], purchase['shared_cost_total'],
+                               purchase['contribution_type'], purchase['order_total'] - Decimal(str(purchase['shared_cost_total'])))
     return purchases
 
 
